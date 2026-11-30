@@ -1182,6 +1182,55 @@ export interface InflowResourcePool {
   pinned: string
 }
 
+// ---------------------------------------------------------------------------
+// License (`/license`) — gate and notice cached by inflow-fusion from infra.
+// ---------------------------------------------------------------------------
+
+export type LicenseNoticeLevel = 'info' | 'warn' | 'error'
+
+export interface LicenseWalletState {
+  action: string
+  product?: string
+  prepaid: boolean
+  metered: boolean
+  budget: number
+  credit: number
+  consumed: number
+  percent: number
+  expire?: number
+  exhausted: boolean
+}
+
+/** GET /license/gate — whether process engines may be dispatched right now. */
+export interface LicenseGate {
+  locked: boolean
+  metered: boolean
+  code?: string
+  reason?: string
+  products?: string[]
+  action?: string
+  budget: number
+  credit: number
+  consumed: number
+  percent: number
+  expire?: number
+  prepaid?: boolean
+  wallets?: LicenseWalletState[]
+  upgrade?: string
+}
+
+/** GET /license/notice — the last user-facing license notice, or null. */
+export interface LicenseNotice {
+  code: string
+  level: LicenseNoticeLevel
+  title: string
+  message: string
+  products?: string[]
+  gate: LicenseGate
+  cluster: string
+  created_at: number
+}
+
 /** Body of POST /resource — add one engine instance by hand. */
 export interface AddInflowResourceInput {
   name?: string
