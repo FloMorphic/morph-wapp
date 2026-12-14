@@ -1219,6 +1219,11 @@ export interface LicenseGate {
   upgrade?: string
 }
 
+/** GET /license/status — the licence id infra's lcStatus returns. */
+export interface LicenseStatus {
+  licenceId: string
+}
+
 /** GET /license/notice — the last user-facing license notice, or null. */
 export interface LicenseNotice {
   code: string

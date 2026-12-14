@@ -23,6 +23,17 @@ const tone = computed(() => {
 
 const title = computed(() => notice.value?.title?.trim() || 'License')
 
+// The credit page is the Request more credit link. A notice that still carries
+// the address inline would show that query string as text beside the link.
+const message = computed(() =>
+  (notice.value?.message ?? '')
+    .replace(/\s*(?:write in|Request credit):\s*https?:\/\/\S+/gi, '')
+    .replace(/https?:\/\/\S+/g, '')
+    .trim(),
+)
+
+const creditHref = computed(() => store.creditRequestUrl)
+
 watch(
   () => notice.value?.created_at,
   () => {
@@ -51,15 +62,15 @@ watch(
       />
       <div class="min-w-0 flex-1 leading-snug">
         <p class="font-medium">{{ title }}</p>
-        <p class="opacity-90">{{ notice?.message }}</p>
+        <p class="opacity-90">{{ message }}</p>
         <a
-          v-if="gate?.upgrade"
-          :href="gate.upgrade"
+          v-if="creditHref"
+          :href="creditHref"
           class="mt-1 inline-block font-medium underline underline-offset-2"
           target="_blank"
           rel="noopener noreferrer"
         >
-          Upgrade license
+          Request more credit
         </a>
       </div>
       <button

@@ -5,6 +5,7 @@ import PageShell from '@/components/ui/PageShell.vue'
 import Button from '@/components/ui/Button.vue'
 import Icon from '@/components/ui/Icon.vue'
 import DatabasePanel from '@/components/settings/DatabasePanel.vue'
+import LicensePanel from '@/components/settings/LicensePanel.vue'
 import { useUiStore, type ThemePreference } from '@/stores/ui'
 import { flowsApi } from '@/api/flows'
 import { nodeRegistryApi } from '@/api/nodeRegistry'
@@ -170,6 +171,9 @@ function clearLocal() {
           <code class="max-w-[50%] truncate font-mono text-xs text-fg-muted">{{ apiBase || 'no backend configured' }}</code>
         </div>
       </section>
+
+      <!-- License & credit (Venapce / SurfStat / UNEXOS only) -->
+      <LicensePanel />
 
       <!-- Database (the backend's persistence) -->
       <DatabasePanel />

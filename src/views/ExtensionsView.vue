@@ -165,17 +165,13 @@ function openAdd(next: AddMode) {
 }
 
 /** The env every new extension starts with:
- *  - INFRA_URL — the inflowenger infrastructure (NATS) endpoint the plugin dials
- *    at runtime. The backend can't detect the address a remote plugin host must
- *    reach, so we seed it as an editable variable defaulting to localhost and let
- *    the operator point it at wherever inflowenger is installed.
  *  - REQ_TIMEOUT — the plugin's per-request timeout (seconds). Some plugins need
- *    longer than the 20s default, so we seed 25 for all; the operator can raise it. */
+ *    longer than the 20s default, so we seed 25 for all; the operator can raise it.
+ *  INFRA_URL is not seeded. The env file and both installers fill it from the
+ *  published NATS address when the credential is minted. A row named INFRA_URL
+ *  overrides that. */
 function seedEnv(): EnvVar[] {
-  return [
-    { key: 'INFRA_URL', value: 'localhost:4222' },
-    { key: 'REQ_TIMEOUT', value: '25' },
-  ]
+  return [{ key: 'REQ_TIMEOUT', value: '25' }]
 }
 
 function addEnvRow() {
@@ -793,14 +789,10 @@ const modalTitle = computed(() => {
             </button>
           </div>
           <p class="text-[11px] text-fg-subtle">
-            Anything the plugin needs beyond inflow itself (API keys, endpoints). <code class="font-mono">PLUGIN_ID</code> and
-            <code class="font-mono">INFRA_CRED</code> are added for you.
-          </p>
-          <p class="text-[11px] text-fg-subtle">
-            <code class="font-mono">INFRA_URL</code> is the inflowenger infrastructure (NATS) address the plugin connects to at
-            runtime — it defaults to <code class="font-mono">localhost:4222</code>. Wherever you've installed inflowenger, set
-            this to that host's <code class="font-mono">host:port</code> (NATS listens on <code class="font-mono">4222</code>) so
-            the plugin can reach it.
+            Anything the plugin needs beyond inflow itself (API keys, endpoints). <code class="font-mono">PLUGIN_ID</code>,
+            <code class="font-mono">INFRA_CRED</code>, and <code class="font-mono">INFRA_URL</code> are added when the env file is
+            generated. <code class="font-mono">INFRA_URL</code> is this install's published NATS address. Add an
+            <code class="font-mono">INFRA_URL</code> row only when this plugin must dial a different host:port.
           </p>
         </div>
 
