@@ -70,7 +70,7 @@ watch(
           target="_blank"
           rel="noopener noreferrer"
         >
-          Request more credit
+          {{ store.licenseActionLabel }}
         </a>
       </div>
       <button

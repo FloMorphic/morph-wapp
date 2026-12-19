@@ -5,18 +5,45 @@ import type { LicenseGate, LicenseNotice, LicenseStatus } from '@/types/api'
 
 const POLL_MS = 60_000
 
-function buildCreditRequestUrl(gate: LicenseGate | null, licenceId: string): string {
-  const base = gate?.upgrade?.trim()
-  if (!base) return ''
+function withCluster(urlStr: string, cluster: string): string {
+  if (!urlStr || !cluster) return urlStr
   try {
-    const url = new URL(base)
-    if (licenceId) url.searchParams.set('lcId', licenceId)
-    const products = gate?.products
-    if (products?.length === 1) url.searchParams.set('product', products[0])
+    const url = new URL(urlStr)
+    if (!url.searchParams.has('cluster')) url.searchParams.set('cluster', cluster)
     return url.toString()
   } catch {
-    return base
+    return urlStr
   }
+}
+
+function buildLicenseActionUrl(
+  gate: LicenseGate | null,
+  status: LicenseStatus | null,
+  licenceId: string,
+  noticeCluster?: string,
+): string {
+  const cluster = status?.cluster?.trim() || noticeCluster?.trim() || ''
+  if (licenceId) {
+    const base = gate?.upgrade?.trim()
+    if (!base) return ''
+    try {
+      const url = new URL(base)
+      url.searchParams.set('lcId', licenceId)
+      const products = gate?.products
+      if (products?.length === 1) url.searchParams.set('product', products[0])
+      if (cluster) url.searchParams.set('cluster', cluster)
+      if (gate?.credit != null) url.searchParams.set('credit', String(gate.credit))
+      if (gate?.budget != null) url.searchParams.set('budget', String(gate.budget))
+      return url.toString()
+    } catch {
+      return base
+    }
+  }
+  const issue = status?.issueUrl?.trim()
+  if (issue) return withCluster(issue, cluster)
+  const register = status?.registerPage?.trim()
+  if (register) return withCluster(register, cluster)
+  return withCluster(gate?.upgrade?.trim() || '', cluster)
 }
 
 /** Infra license state for the global banner — gate plus the last notice. */
@@ -25,6 +52,7 @@ export const useLicenseStore = defineStore('license', {
     gate: null as LicenseGate | null,
     notice: null as LicenseNotice | null,
     licenceId: '' as string,
+    status: null as LicenseStatus | null,
     loading: false,
     fetchedOnce: false,
     timer: null as ReturnType<typeof setInterval> | null,
@@ -32,7 +60,17 @@ export const useLicenseStore = defineStore('license', {
 
   getters: {
     hasPaidProducts: (state) => gateHasPaidProducts(state.gate),
-    creditRequestUrl: (state) => buildCreditRequestUrl(state.gate, state.licenceId),
+    needsLicenseRegistration: (state) =>
+      Boolean(state.gate && gateHasPaidProducts(state.gate) && !state.licenceId?.trim()),
+    creditRequestUrl: (state) =>
+      buildLicenseActionUrl(
+        state.gate,
+        state.status,
+        state.licenceId?.trim() || '',
+        state.notice?.cluster,
+      ),
+    licenseActionLabel: (state): string =>
+      state.licenceId?.trim() ? 'Request more credit' : 'Get a license',
   },
 
   actions: {
@@ -41,6 +79,7 @@ export const useLicenseStore = defineStore('license', {
         this.gate = null
         this.notice = null
         this.licenceId = ''
+        this.status = null
         this.fetchedOnce = true
         return
       }
@@ -53,6 +92,7 @@ export const useLicenseStore = defineStore('license', {
         ])
         this.gate = gate
         this.notice = notice
+        this.status = status
         this.licenceId = status?.licenceId?.trim() || ''
       } catch {
         // Standalone misconfiguration or a backend without infra — leave prior state.

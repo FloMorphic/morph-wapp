@@ -4,7 +4,7 @@
  * or UNEXOS on this deployment. Plain FloMorphic stays free and unmetered; this
  * panel is for installs where product prepaid wallets apply.
  */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Icon from '@/components/ui/Icon.vue'
 import { formatProductLabel } from '@/lib/licenseProducts'
 import { licenseApi } from '@/api/license'
@@ -60,6 +60,32 @@ const noticeBody = computed(() =>
     .replace(/https?:\/\/\S+/g, '')
     .trim(),
 )
+
+const licenseKey = ref('')
+const registerBusy = ref(false)
+const registerError = ref('')
+const registerOk = ref(false)
+
+async function submitLicenseKey() {
+  registerError.value = ''
+  registerOk.value = false
+  const key = licenseKey.value.trim()
+  if (!key) {
+    registerError.value = 'Paste the licence key from inflowenger.com after Google sign-in.'
+    return
+  }
+  registerBusy.value = true
+  try {
+    await licenseApi.register(key)
+    licenseKey.value = ''
+    registerOk.value = true
+    await store.refresh()
+  } catch (e) {
+    registerError.value = e instanceof Error ? e.message : 'Registration failed.'
+  } finally {
+    registerBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -94,6 +120,53 @@ const noticeBody = computed(() =>
         {{ gate?.locked ? 'Engines locked' : 'Engines available' }}
       </span>
       <span v-if="gate?.reason" class="text-[12px] text-fg-muted">{{ gate.reason }}</span>
+    </div>
+
+    <div
+      v-if="store.needsLicenseRegistration"
+      class="mb-4 rounded-lg border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-[13px] leading-snug"
+    >
+      <p class="font-medium text-fg">No licence registered on this infra yet</p>
+      <p class="mt-1 text-fg-muted">
+        Auto-registration could not reach the license server (common in restricted networks).
+        Use <strong class="font-medium text-fg">{{ store.licenseActionLabel }}</strong> in the banner to sign in with
+        Google and receive a licence key, then paste it below.
+        <span v-if="store.status?.cluster" class="mt-1 block font-mono text-[11px] text-fg-subtle">
+          Cluster: {{ store.status.cluster }}
+        </span>
+      </p>
+    </div>
+
+    <div v-if="store.needsLicenseRegistration" class="mb-4">
+      <p class="mb-2 text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Register licence key</p>
+      <textarea
+        v-model="licenseKey"
+        rows="4"
+        class="w-full rounded-lg border bg-surface-2 px-3 py-2 font-mono text-[12px] text-fg"
+        placeholder="Paste the base64 licence key from inflowenger.com/license after Google sign-in"
+        :disabled="registerBusy"
+      />
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn-primary text-[13px]"
+          :disabled="registerBusy || !licenseKey.trim()"
+          @click="submitLicenseKey()"
+        >
+          {{ registerBusy ? 'Registering…' : 'Register on this infra' }}
+        </button>
+        <a
+          v-if="store.creditRequestUrl"
+          :href="store.creditRequestUrl"
+          class="text-[13px] font-medium text-accent hover:underline"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {{ store.licenseActionLabel }}
+        </a>
+      </div>
+      <p v-if="registerOk" class="mt-2 text-[12px] text-success">Licence registered. Credit and sync will update on the next refresh.</p>
+      <p v-if="registerError" class="mt-2 text-[12px] text-danger">{{ registerError }}</p>
     </div>
 
     <div v-if="store.licenceId" class="mb-4 rounded-lg border bg-surface-2 px-4 py-2.5">
@@ -163,14 +236,14 @@ const noticeBody = computed(() =>
     </div>
 
     <a
-      v-if="store.creditRequestUrl"
+      v-if="store.creditRequestUrl && store.licenceId"
       :href="store.creditRequestUrl"
       class="mt-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline"
       target="_blank"
       rel="noopener noreferrer"
     >
       <Icon name="external-link" :size="14" />
-      Request more credit
+      {{ store.licenseActionLabel }}
     </a>
   </section>
 </template>
