@@ -18,7 +18,21 @@ onMounted(() => {
   if (remote && !store.fetchedOnce) void store.refresh()
 })
 
-const visible = computed(() => remote && store.fetchedOnce && store.hasPaidProducts)
+/** Paid-product credit UI, or licence key registration when infra has no id yet. */
+const visible = computed(
+  () => remote && store.fetchedOnce && (store.hasPaidProducts || store.needsLicenseRegistration),
+)
+const registrationOnly = computed(() => store.needsLicenseRegistration && !store.hasPaidProducts)
+const panelTitle = computed(() =>
+  store.needsLicenseRegistration && !store.licenceId ? 'Infra licence' : 'License & credit',
+)
+const getLicenceKeyHref = computed(
+  () =>
+    store.creditRequestUrl ||
+    store.status?.issueUrl?.trim() ||
+    store.status?.registerPage?.trim() ||
+    '',
+)
 
 const gate = computed(() => store.gate)
 const notice = computed(() => store.notice)
@@ -89,9 +103,9 @@ async function submitLicenseKey() {
 </script>
 
 <template>
-  <section v-if="visible" class="card p-5">
+  <section v-if="visible" id="infra-license" class="card p-5">
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold text-fg">License &amp; credit</h2>
+      <h2 class="text-sm font-semibold text-fg">{{ panelTitle }}</h2>
       <button
         class="flex items-center gap-1 text-[12px] text-fg-muted transition-colors hover:text-fg disabled:opacity-50"
         :disabled="store.loading"
@@ -102,13 +116,17 @@ async function submitLicenseKey() {
         Refresh
       </button>
     </div>
-    <p class="mb-4 mt-1 text-[13px] text-fg-muted">
+    <p v-if="registrationOnly" class="mb-4 mt-1 text-[13px] text-fg-muted">
+      Link this FloMorphic install to Inflowenger licensing. After you sign in with Google on the licence
+      service, paste the key here so infra can sync credit and product bindings.
+    </p>
+    <p v-else-if="store.hasPaidProducts" class="mb-4 mt-1 text-[13px] text-fg-muted">
       This install is bound to
       <span class="font-medium text-fg">{{ productLabels.join(', ') }}</span>.
       Finished processes draw from each product's prepaid credit; the free FloMorphic allowance is not charged.
     </p>
 
-    <div class="mb-4 flex flex-wrap items-center gap-2">
+    <div v-if="store.hasPaidProducts" class="mb-4 flex flex-wrap items-center gap-2">
       <span
         class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
         :style="
@@ -146,7 +164,18 @@ async function submitLicenseKey() {
         placeholder="Paste the base64 licence key from inflowenger.com/license after Google sign-in"
         :disabled="registerBusy"
       />
-      <div class="mt-2 flex flex-wrap items-center gap-2">
+      <p v-if="getLicenceKeyHref" class="mt-2 text-[12px] text-fg-muted">
+        <a
+          :href="getLicenceKeyHref"
+          class="font-medium text-accent hover:underline"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Get your licence key
+        </a>
+        <span> — sign in with Google, then copy the key from inflowenger.com.</span>
+      </p>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           class="btn-primary text-[13px]"
@@ -155,15 +184,6 @@ async function submitLicenseKey() {
         >
           {{ registerBusy ? 'Registering…' : 'Register on this infra' }}
         </button>
-        <a
-          v-if="store.creditRequestUrl"
-          :href="store.creditRequestUrl"
-          class="text-[13px] font-medium text-accent hover:underline"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {{ store.licenseActionLabel }}
-        </a>
       </div>
       <p v-if="registerOk" class="mt-2 text-[12px] text-success">Licence registered. Credit and sync will update on the next refresh.</p>
       <p v-if="registerError" class="mt-2 text-[12px] text-danger">{{ registerError }}</p>
@@ -174,7 +194,7 @@ async function submitLicenseKey() {
       <p class="mt-0.5 break-all font-mono text-[12px] text-fg">{{ store.licenceId }}</p>
     </div>
 
-    <ul v-if="productWallets.length" class="space-y-2">
+    <ul v-if="store.hasPaidProducts && productWallets.length" class="space-y-2">
       <li
         v-for="w in productWallets"
         :key="w.action"
@@ -213,7 +233,7 @@ async function submitLicenseKey() {
     </ul>
 
     <div
-      v-else-if="gate"
+      v-else-if="store.hasPaidProducts && gate"
       class="rounded-lg border bg-surface-2 px-4 py-3 text-[13px] text-fg-muted"
     >
       Binding wallet: {{ fmt(gate.credit) }} of {{ fmt(gate.budget) }} remaining

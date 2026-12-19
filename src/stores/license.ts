@@ -60,8 +60,7 @@ export const useLicenseStore = defineStore('license', {
 
   getters: {
     hasPaidProducts: (state) => gateHasPaidProducts(state.gate),
-    needsLicenseRegistration: (state) =>
-      Boolean(state.gate && gateHasPaidProducts(state.gate) && !state.licenceId?.trim()),
+    needsLicenseRegistration: (state) => Boolean(state.fetchedOnce && !state.licenceId?.trim()),
     creditRequestUrl: (state) =>
       buildLicenseActionUrl(
         state.gate,

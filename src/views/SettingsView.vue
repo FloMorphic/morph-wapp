@@ -172,7 +172,7 @@ function clearLocal() {
         </div>
       </section>
 
-      <!-- License & credit (Venapce / SurfStat / UNEXOS only) -->
+      <!-- Infra licence key + commercial product credit -->
       <LicensePanel />
 
       <!-- Database (the backend's persistence) -->
