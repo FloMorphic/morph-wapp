@@ -100,6 +100,13 @@ export interface NodeRun extends NodeRef {
    * and it is fixed by starting the plugin, not by the flow's author.
    */
   stopped?: { pruned: number; cause: string; reason: 'stop_on_error' | 'plugin_never_started' }
+  /**
+   * A Goto that jumped with a return point. The engine settles the Goto at the
+   * handoff (`node.exit` ~1ms after `flow.jump`), but the canvas treats the call
+   * as still running until the target's EndAt routes back into this flow — see
+   * {@link applyFlowJump} / {@link settleGotoReturn}. Cleared on enter / settle.
+   */
+  gotoAwait?: { ret: NodeRef }
   /** Last time anything about this node changed — drives the "most recent" pick. */
   at: number
 }
@@ -274,10 +281,18 @@ export function applyEvent(runs: Record<string, RunState>, event: ProcEvent): vo
       run.error = detail?.error
       // A run can end with nodes still marked running — a branch cut short, a
       // stop, a crash. Leaving them pulsing would claim work is still happening.
+      // A Goto still awaiting return is one of those: settle it with wall time
+      // from enter → finish rather than leaving the badge spinning forever.
       for (const node of Object.values(run.nodes)) {
         if (node.status !== 'running') continue
         node.status = run.status === 'completed' ? 'ok' : 'error'
         node.progress = undefined
+        node.wait = undefined
+        if (node.durationMs === undefined && node.enteredAt !== undefined) {
+          node.durationMs = Math.max(0, event.ts - node.enteredAt)
+          node.exitedAt = event.ts
+        }
+        node.gotoAwait = undefined
         node.at = event.ts
       }
       recount(run)
@@ -303,6 +318,7 @@ export function applyEvent(runs: Record<string, RunState>, event: ProcEvent): vo
       node.waitedMs = undefined
       node.fanout = undefined
       node.stopped = undefined
+      node.gotoAwait = undefined
       node.at = event.ts
       run.cursor = { ...ref, at: event.ts }
       run.currentFlow = ref.flow
@@ -314,12 +330,22 @@ export function applyEvent(runs: Record<string, RunState>, event: ProcEvent): vo
       if (!ref) break
       const detail = event.detail as NodeExitDetail | undefined
       const node = ensureNode(run, ref)
+      // A Goto with a return point exits on the wire at the handoff — keep it
+      // `running` on the canvas until the called flow routes back (unless the
+      // handoff itself failed).
+      if (node.gotoAwait && detail?.status !== 'error') {
+        node.progress = undefined
+        node.wait = undefined
+        node.at = event.ts
+        break
+      }
       node.status = detail?.status === 'error' ? 'error' : 'ok'
       node.exitedAt = event.ts
       node.durationMs = detail?.durationMs
       node.error = detail?.error
       node.progress = undefined
       node.wait = undefined
+      node.gotoAwait = undefined
       node.at = event.ts
       recount(run)
       break
@@ -349,40 +375,13 @@ export function applyEvent(runs: Record<string, RunState>, event: ProcEvent): vo
         }
         seeFlow(run, edge.flow)
       }
+      // A Goto's return is the EndAt node selecting edges back into the caller.
+      settleGotoReturn(run, ref, detail, event.ts, event.seq)
       break
     }
 
     case 'flow.jump': {
-      const detail = event.detail as FlowJumpDetail | undefined
-      if (!detail?.to) break
-      const target = ensureNode(run, detail.to)
-      if (target.status !== 'running') {
-        target.status = 'pending'
-        target.at = event.ts
-      }
-      seeFlow(run, detail.to.flow)
-      // A jump is a traversal with no edge on anyone's canvas, so it is recorded
-      // by its endpoints alone — enough for a path view to show the hop.
-      if (ref) {
-        const key = edgeKey(ref, detail.to)
-        const state = run.edges[key] ?? {
-          key,
-          edgeId: '',
-          from: ref,
-          to: detail.to,
-          tags: [],
-          taken: false,
-          takenCount: 0,
-          pruned: false,
-          at: event.ts,
-          seq: event.seq,
-        }
-        state.taken = true
-        state.takenCount += 1
-        state.at = event.ts
-        state.seq = event.seq
-        run.edges[key] = state
-      }
+      applyFlowJump(run, event, ref)
       break
     }
 
@@ -394,6 +393,121 @@ export function applyEvent(runs: Record<string, RunState>, event: ProcEvent): vo
       // A kind from a newer engine. Nothing to draw, nothing to break.
       break
   }
+}
+
+/**
+ * Fold a `flow.jump`: mark the target pending, record the synthetic hop, and —
+ * when the Goto will return — hold the Goto open until that return lands.
+ *
+ * `detail.ret` is the target flow's EndAt (omitted when the Goto has no outbound
+ * edges and never returns). The engine still emits a handoff `node.exit` for
+ * the Goto itself; {@link settleGotoReturn} is what finally marks it done.
+ */
+function applyFlowJump(run: RunState, event: ProcEvent, ref?: NodeRef): void {
+  const detail = event.detail as FlowJumpDetail | undefined
+  if (!detail?.to) return
+  const target = ensureNode(run, detail.to)
+  if (target.status !== 'running') {
+    target.status = 'pending'
+    target.at = event.ts
+  }
+  seeFlow(run, detail.to.flow)
+  // A jump is a traversal with no edge on anyone's canvas, so it is recorded
+  // by its endpoints alone — enough for a path view to show the hop.
+  if (ref) {
+    const key = edgeKey(ref, detail.to)
+    const state = run.edges[key] ?? {
+      key,
+      edgeId: '',
+      from: ref,
+      to: detail.to,
+      tags: [],
+      taken: false,
+      takenCount: 0,
+      pruned: false,
+      at: event.ts,
+      seq: event.seq,
+    }
+    state.taken = true
+    state.takenCount += 1
+    state.at = event.ts
+    state.seq = event.seq
+    run.edges[key] = state
+
+    if (detail.ret) {
+      const goto = ensureNode(run, ref)
+      goto.gotoAwait = { ret: { flow: detail.ret.flow, node: detail.ret.node } }
+      // Stay (or become) running for the whole call — the handoff exit must not
+      // paint this as done while the target flow is still working.
+      if (goto.status !== 'running') {
+        goto.status = 'running'
+        if (goto.enteredAt === undefined) goto.enteredAt = event.ts
+      }
+      goto.exitedAt = undefined
+      goto.durationMs = undefined
+      goto.at = event.ts
+      recount(run)
+    }
+  }
+}
+
+/**
+ * When an EndAt routes back into a caller's flow, settle the Goto that was
+ * waiting on that EndAt.
+ *
+ * Parallel Gotos can share the same surface EndAt id (each owns a private copy
+ * at run time). One return `edge.select` belongs to one call — settle the
+ * earliest still-awaiting Goto whose home flow is among the taken targets.
+ *
+ * The same event is also the footprint for the Goto's outbound edges: the wire
+ * names their real `edgeId`s, but `from` on the event is EndAt (another flow),
+ * so a naïve fold would record them under the wrong canvas. Re-home `from` to
+ * the Goto so {@link edgeRun}'s `from.flow === canvasFlow` check lights them.
+ */
+function settleGotoReturn(
+  run: RunState,
+  from: NodeRef,
+  detail: EdgeSelectDetail,
+  at: number,
+  seq: number,
+): void {
+  const taken = detail.taken ?? []
+  if (!taken.length) return
+
+  const waiting = Object.values(run.nodes)
+    .filter(
+      (n) =>
+        n.gotoAwait &&
+        n.gotoAwait.ret.flow === from.flow &&
+        n.gotoAwait.ret.node === from.node &&
+        taken.some((e) => e.flow === n.flow),
+    )
+    .sort((a, b) => (a.enteredAt ?? 0) - (b.enteredAt ?? 0))
+
+  const goto = waiting[0]
+  if (!goto) return
+
+  const gotoRef: NodeRef = { flow: goto.flow, node: goto.node }
+  for (const edge of taken) {
+    if (edge.flow !== goto.flow) continue
+    // Already folded above with EndAt as `from` — keep the edgeId key (what the
+    // canvas draws) but attribute the traversal to the Goto on this flow.
+    const state = ensureEdge(run, gotoRef, edge, at)
+    state.from = gotoRef
+    state.taken = true
+    if (state.takenCount < 1) state.takenCount = 1
+    state.at = at
+    state.seq = seq
+  }
+
+  goto.status = 'ok'
+  goto.exitedAt = at
+  goto.durationMs = goto.enteredAt !== undefined ? Math.max(0, at - goto.enteredAt) : undefined
+  goto.gotoAwait = undefined
+  goto.progress = undefined
+  goto.wait = undefined
+  goto.at = at
+  recount(run)
 }
 
 /**

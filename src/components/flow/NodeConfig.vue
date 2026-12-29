@@ -1042,17 +1042,21 @@ const gotoEnd = computed<string>({
 })
 
 async function loadTargetNodes(flowId: string) {
-  if (!flowId) {
+  // Empty flowId means "this workflow" — the engine treats that the same way.
+  const id = flowId || currentFlowId.value
+  if (!id) {
     targetNodes.value = []
     return
   }
   nodesLoading.value = true
   try {
-    const rec = await flowsApi.get(flowId)
-    targetNodes.value = (rec.view_flow?.nodes ?? []).map((n) => ({
-      id: n.id,
-      label: (n.data as { title?: string })?.title || n.id,
-    }))
+    const rec = await flowsApi.get(id)
+    targetNodes.value = (rec.view_flow?.nodes ?? [])
+      .filter((n) => n.id !== props.node.id)
+      .map((n) => ({
+        id: n.id,
+        label: (n.data as { title?: string })?.title || n.id,
+      }))
   } catch {
     targetNodes.value = []
   } finally {
@@ -1080,7 +1084,8 @@ watch(
   },
 )
 
-// Load the flow list (and any already-selected target's nodes) for a Goto node.
+// Load the flow list (and the chosen target's nodes — or this flow, when
+// flowId is empty for a self-Goto) for a Goto node.
 watch(
   isGoto,
   async (on) => {
@@ -1094,16 +1099,20 @@ watch(
     } finally {
       flowsLoading.value = false
     }
-    if (gotoFlowId.value) loadTargetNodes(gotoFlowId.value)
+    loadTargetNodes(gotoFlowId.value)
   },
   { immediate: true },
 )
 
 onMounted(() => {
-  if (isGoto.value && gotoFlowId.value) loadTargetNodes(gotoFlowId.value)
+  if (isGoto.value) loadTargetNodes(gotoFlowId.value)
 })
 
-// Target flows exclude the flow currently being edited (no self-jump by default).
+watch(gotoFlowId, (id) => {
+  if (isGoto.value) loadTargetNodes(id)
+})
+
+// Other workflows plus the current one (empty value = self-Goto).
 const targetFlows = computed(() => flows.value.filter((f) => f.id !== currentFlowId.value))
 </script>
 
@@ -2149,38 +2158,37 @@ const targetFlows = computed(() => flows.value.filter((f) => f.id !== currentFlo
 
     <!-- ================= Goto ================= -->
     <template v-else-if="isGoto">
-      <!-- Target flow -->
+      <!-- Target flow — empty value is this workflow (engine treats blank flowId as self). -->
       <div class="space-y-1">
         <label class="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">Target workflow</label>
         <select v-model="gotoFlowId" class="input" :disabled="flowsLoading">
-          <option value="">{{ flowsLoading ? 'Loading…' : '— select a workflow —' }}</option>
+          <option value="">{{ flowsLoading ? 'Loading…' : 'This workflow' }}</option>
           <option v-for="f in targetFlows" :key="f.id" :value="f.id">{{ f.title || f.id }}</option>
         </select>
-        <p v-if="!flowsLoading && targetFlows.length === 0" class="text-[11px] text-fg-subtle">
-          No other workflows to jump to.
+        <p class="text-[11px] text-fg-subtle">
+          <template v-if="!gotoFlowId">Jump into a private copy of <em>this</em> flow, then return.</template>
+          <template v-else-if="!flowsLoading && targetFlows.length === 0">No other workflows to jump to.</template>
         </p>
       </div>
 
-      <!-- From / End nodes of the target flow -->
-      <template v-if="gotoFlowId">
-        <div class="space-y-1">
-          <label class="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">From node</label>
-          <select v-model="gotoFrom" class="input" :disabled="nodesLoading">
-            <option value="">{{ nodesLoading ? 'Loading…' : '— entry node —' }}</option>
-            <option v-for="n in targetNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
-          </select>
-        </div>
-        <div class="space-y-1">
-          <label class="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">End node</label>
-          <select v-model="gotoEnd" class="input" :disabled="nodesLoading">
-            <option value="">{{ nodesLoading ? 'Loading…' : '— return node —' }}</option>
-            <option v-for="n in targetNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
-          </select>
-          <p class="text-[11px] leading-relaxed text-fg-subtle">
-            Control jumps into the target flow at <em>From</em> and returns after <em>End</em>.
-          </p>
-        </div>
-      </template>
+      <!-- From / End — always shown; for a self-Goto these are nodes on this canvas. -->
+      <div class="space-y-1">
+        <label class="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">From node</label>
+        <select v-model="gotoFrom" class="input" :disabled="nodesLoading">
+          <option value="">{{ nodesLoading ? 'Loading…' : '— entry node —' }}</option>
+          <option v-for="n in targetNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
+        </select>
+      </div>
+      <div class="space-y-1">
+        <label class="text-[11px] font-semibold uppercase tracking-wide text-fg-subtle">End node</label>
+        <select v-model="gotoEnd" class="input" :disabled="nodesLoading">
+          <option value="">{{ nodesLoading ? 'Loading…' : '— return node —' }}</option>
+          <option v-for="n in targetNodes" :key="n.id" :value="n.id">{{ n.label }}</option>
+        </select>
+        <p class="text-[11px] leading-relaxed text-fg-subtle">
+          Control jumps in at <em>From</em> and returns after <em>End</em> to whatever follows this Goto.
+        </p>
+      </div>
     </template>
 
     <!-- ================= Continue After (until) ================= -->

@@ -292,7 +292,9 @@ export const NODE_SPECS: Record<NodeKind, NodeSpec> = {
     defaults: () => ({ title: 'Goto', key: '', scope: '$', goto: { flowId: '', from_nodeId: '', end_nodeId: '' } }),
     preview: (d) => {
       const g = (d.goto ?? {}) as Record<string, unknown>
-      return g.flowId ? `→ ${String(g.flowId)}` : 'no target'
+      if (g.flowId) return `→ ${String(g.flowId)}`
+      if (g.from_nodeId || g.end_nodeId) return '→ this flow'
+      return 'no target'
     },
   }),
 

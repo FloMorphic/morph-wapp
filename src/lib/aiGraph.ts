@@ -345,6 +345,20 @@ export function planPatch(patch: AiGraphPatch, existing?: VueFlowGraph | null): 
     problems.push(...inspectNode(spec, data, ref))
   })
 
+  // Goto targets are node ids inside `data.goto`, not edges — remap patch refs
+  // (and accept ids already on the canvas) the same way endpoints resolve, so a
+  // sample can name `from_nodeId` / `end_nodeId` by ref and still compile.
+  for (const n of planned) {
+    if (n.type !== 'goto') continue
+    const g = asObject(n.data.goto)
+    if (!g) continue
+    n.data.goto = {
+      ...g,
+      from_nodeId: remapGotoNodeId(g.from_nodeId, idByRef, existingIds),
+      end_nodeId: remapGotoNodeId(g.end_nodeId, idByRef, existingIds),
+    }
+  }
+
   const startCount =
     existingNodes.filter((n) => n.type === 'startNode').length + planned.filter((n) => n.type === 'startNode').length
   if (startCount > 1) {
@@ -750,6 +764,21 @@ function resolveEndpoint(raw: unknown, idByRef: Map<string, string>, existingIds
   const key = String(raw ?? '').trim()
   if (!key) return null
   return idByRef.get(key) ?? (existingIds.has(key) ? key : null)
+}
+
+/**
+ * Resolve a Goto's From / End node id the way edge endpoints resolve: a patch
+ * ref becomes the minted canvas id; an id already on the canvas is kept; anything
+ * else (a node in another flow, or still empty) is left as written.
+ */
+function remapGotoNodeId(
+  raw: unknown,
+  idByRef: Map<string, string>,
+  existingIds: Set<string>,
+): string {
+  const key = String(raw ?? '').trim()
+  if (!key) return ''
+  return idByRef.get(key) ?? (existingIds.has(key) ? key : key)
 }
 
 /**
